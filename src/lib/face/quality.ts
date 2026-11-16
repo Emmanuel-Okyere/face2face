@@ -11,6 +11,8 @@ export type Quality = {
 export type QualityOptions = {
   requireFrontal?: boolean;
   minSize?: number; // face width / frame width
+  minDetection?: number; // detector confidence (default 0.7)
+  minSharpness?: number; // blur gate (default 28)
 };
 
 const SHARPNESS_MIN = 28;
@@ -40,13 +42,13 @@ export function assessQuality(
 
   const issues: string[] = [];
   const minSize = opts.minSize ?? 0.18;
-  if (face.score < 0.7) issues.push("Face not clear — look at the camera");
+  if (face.score < (opts.minDetection ?? 0.7)) issues.push("Face not clear — look at the camera");
   if (size < minSize) issues.push("Move a little closer");
   if (size > 0.75) issues.push("Move back a little");
   if (offset > 0.22) issues.push("Center your face in the frame");
   if (brightness < 55) issues.push("Too dark — find more light");
   if (brightness > 215) issues.push("Too bright — avoid direct light");
-  if (sharpness < SHARPNESS_MIN) issues.push("Hold still — image is blurry");
+  if (sharpness < (opts.minSharpness ?? SHARPNESS_MIN)) issues.push("Hold still — image is blurry");
   if (Math.abs(p.roll) > 16) issues.push("Keep your head level");
   if (opts.requireFrontal && Math.abs(p.yaw - 0.5) > 0.1) issues.push("Look straight at the camera");
 

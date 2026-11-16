@@ -9,17 +9,23 @@ import { assessQuality } from "@/lib/face/quality";
 
 export type Sample = { descriptor: number[]; quality: number; pose: string; thumb: string };
 
-// Guided poses give the matcher a little angular and expression variety.
-// Yaw is in raw camera pixels: the subject's own left turn pushes it UP.
+// Guided poses give the matcher a little angular and expression variety. Any pose the person happens
+// to strike is captured, in any order, so a natural look-around fills them quickly.
+// Yaw is in raw camera pixels (both cameras see the subject the same way; only the preview is mirrored):
+// the subject's own left turn pushes it UP.
+const centred = (f: FaceObservation, by: number) => Math.abs(pose(f).yaw - 0.5) < by;
 const POSES = [
-  { key: "front", title: "Look straight ahead", test: (f: FaceObservation) => Math.abs(pose(f).yaw - 0.5) < 0.07 },
-  { key: "left", title: "Turn slightly to your left", test: (f: FaceObservation) => pose(f).yaw > 0.58 && pose(f).yaw < 0.72 },
-  { key: "right", title: "Turn slightly to your right", test: (f: FaceObservation) => pose(f).yaw < 0.42 && pose(f).yaw > 0.28 },
-  { key: "smile", title: "Now a smile", test: (f: FaceObservation) => Math.abs(pose(f).yaw - 0.5) < 0.1 && (f.expressions.happy ?? 0) > 0.7 },
-  { key: "front2", title: "Straight ahead, relaxed face", test: (f: FaceObservation) => Math.abs(pose(f).yaw - 0.5) < 0.07 && (f.expressions.happy ?? 0) < 0.5 },
+  { key: "front", title: "Look straight ahead", test: (f: FaceObservation) => centred(f, 0.1) },
+  { key: "left", title: "Turn slightly to your left", test: (f: FaceObservation) => pose(f).yaw > 0.56 && pose(f).yaw < 0.8 },
+  { key: "right", title: "Turn slightly to your right", test: (f: FaceObservation) => pose(f).yaw < 0.44 && pose(f).yaw > 0.2 },
+  { key: "smile", title: "Now a smile", test: (f: FaceObservation) => centred(f, 0.14) && (f.expressions.happy ?? 0) > 0.5 },
+  { key: "front2", title: "Straight ahead, relaxed face", test: (f: FaceObservation) => centred(f, 0.1) && (f.expressions.happy ?? 0) < 0.6 },
 ] as const;
 
-const HOLD_FRAMES = 4;
+// Good frames needed before a capture. A stray bad frame only takes one back (it doesn't restart).
+const HOLD_FRAMES = 3;
+// Enrollment is guided and checked again by the matcher, so the per-frame gate can be a little gentler.
+const GATE = { minSize: 0.15, minDetection: 0.6, minSharpness: 20 };
 export const MIN_SAMPLES = 3;
 
 type Dup = { id: string; code: string; full_name: string; avatar: string | null; distance: number };
@@ -161,19 +167,28 @@ export default function EnrollCapture({ personId, personName, onDone }: { person
 }
 
 function CameraCapture({ samples, onCapture }: { samples: (Sample | null)[]; onCapture: (i: number, s: Sample, thumb: string) => void }) {
-  const { videoRef, state } = useCamera(true);
+  // Front camera to enroll yourself; back camera when holding a phone up to someone else.
+  const [facing, setFacing] = useState<"user" | "environment">("user");
+  const { videoRef, state } = useCamera(true, facing);
   const overlay = useRef<HTMLCanvasElement>(null);
   const [hint, setHint] = useState("Loading face models…");
   const [ready, setReady] = useState(false);
   const [flash, setFlash] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [skipped, setSkipped] = useState<string[]>([]);
   const samplesRef = useRef(samples);
   const onCaptureRef = useRef(onCapture);
+  const skippedRef = useRef(skipped);
   useEffect(() => {
     samplesRef.current = samples;
     onCaptureRef.current = onCapture;
-  }, [samples, onCapture]);
+    skippedRef.current = skipped;
+  }, [samples, onCapture, skipped]);
 
-  const current = samples.findIndex((s) => !s);
+  // The pose we ask for: the first one not taken or skipped (skipped ones are still captured if struck).
+  const current = samples.findIndex((s, i) => !s && !skipped.includes(POSES[i].key));
+  const taken = samples.filter(Boolean).length;
+  const mirrored = facing === "user";
 
   useEffect(() => {
     if (state !== "ready") return;
@@ -181,22 +196,19 @@ function CameraCapture({ samples, onCapture }: { samples: (Sample | null)[]; onC
     const video = videoRef.current!;
     const canvas = document.createElement("canvas");
     let hold = 0;
-    let lastIdx = -1;
+    let target = -1;
     (async () => {
       await loadFaceApi(setHint);
       if (!alive) return;
       setReady(true);
       while (alive) {
-        const idx = samplesRef.current.findIndex((s) => !s);
-        if (idx === -1) {
+        const open = POSES.map((_, i) => i).filter((i) => !samplesRef.current[i]);
+        if (!open.length) {
           drawOverlay(overlay.current, video, null);
           setHint("All set — review and save below");
+          setProgress(0);
           await sleep(300);
           continue;
-        }
-        if (idx !== lastIdx) {
-          hold = 0;
-          lastIdx = idx;
         }
         const faces = await observe(video);
         if (!alive) return;
@@ -204,27 +216,38 @@ function CameraCapture({ samples, onCapture }: { samples: (Sample | null)[]; onC
         if (!f) {
           drawOverlay(overlay.current, video, null);
           setHint("Step into the frame");
-          hold = 0;
+          hold = Math.max(0, hold - 1);
+          setProgress(hold / HOLD_FRAMES);
           await nextFrame();
           continue;
         }
-        const q = assessQuality(video, f, { minSize: 0.2 });
-        const poseOk = POSES[idx].test(f);
-        const ok = q.ok && poseOk && faces.length === 1;
-        drawOverlay(overlay.current, video, f, ok ? "good" : "bad");
-        setHint(faces.length > 1 ? "Only one person in frame" : !q.ok ? q.issues[0] : poseOk ? "Hold it…" : POSES[idx].title);
-        hold = ok ? hold + 1 : 0;
-        if (hold >= HOLD_FRAMES) {
+        const q = assessQuality(video, f, GATE);
+        const asked = open.find((i) => !skippedRef.current.includes(POSES[i].key)) ?? open[0];
+        // Whatever pose they're showing counts — the one we asked for first.
+        const match = [asked, ...open.filter((i) => i !== asked)].find((i) => POSES[i].test(f)) ?? -1;
+        const ok = q.ok && match !== -1 && faces.length === 1;
+        if (match !== target) {
+          target = match;
           hold = 0;
+        }
+        hold = ok ? hold + 1 : Math.max(0, hold - 1);
+        drawOverlay(overlay.current, video, f, ok ? "good" : "bad");
+        setProgress(Math.min(1, hold / HOLD_FRAMES));
+        setHint(faces.length > 1 ? "Only one person in frame" : !q.ok ? q.issues[0] : ok ? "Hold it…" : POSES[asked].title);
+        if (hold >= HOLD_FRAMES && match !== -1) {
           const frame = grabFrame(video, canvas);
           const d = await describe(frame);
+          if (!alive) return;
           if (d?.descriptor) {
+            hold = 0;
+            target = -1;
             const thumb = faceThumbnail(frame, d.box);
             setFlash(true);
             setTimeout(() => setFlash(false), 180);
-            onCaptureRef.current(idx, { descriptor: d.descriptor, quality: q.score, pose: POSES[idx].key, thumb }, thumb);
-            await sleep(500);
-          }
+            setProgress(0);
+            onCaptureRef.current(match, { descriptor: d.descriptor, quality: q.score, pose: POSES[match].key, thumb }, thumb);
+            await sleep(250);
+          } else hold = HOLD_FRAMES - 1; // missed this frame: try the very next one
         }
       }
     })();
@@ -236,32 +259,53 @@ function CameraCapture({ samples, onCapture }: { samples: (Sample | null)[]; onC
   return (
     <div className="grid gap-4 md:grid-cols-[1fr_220px]">
       <div className="relative aspect-[4/3] overflow-hidden rounded-3xl bg-[#2b2d2f]">
-        <video ref={videoRef} playsInline muted className="absolute inset-0 size-full -scale-x-100 object-cover" />
-        <canvas ref={overlay} className="absolute inset-0 size-full -scale-x-100 object-cover" />
+        <video ref={videoRef} playsInline muted className={cx("absolute inset-0 size-full object-cover", mirrored && "-scale-x-100")} />
+        <canvas ref={overlay} className={cx("absolute inset-0 size-full object-cover", mirrored && "-scale-x-100")} />
         <div className={cx("pointer-events-none absolute inset-0 bg-white transition-opacity duration-150", flash ? "opacity-70" : "opacity-0")} />
+        <button
+          type="button"
+          onClick={() => setFacing(facing === "user" ? "environment" : "user")}
+          className="absolute right-3 top-3 flex items-center gap-1.5 rounded-full bg-black/45 px-3 py-1.5 text-xs font-medium text-white backdrop-blur hover:bg-black/60"
+        >
+          <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M4 7h3l2-2h6l2 2h3v12H4z" />
+            <path d="M9.5 13a2.5 2.5 0 0 0 4.6 1.4M14.5 12a2.5 2.5 0 0 0-4.6-1.4" />
+          </svg>
+          {facing === "user" ? "Back camera" : "Front camera"}
+        </button>
         <div className="absolute inset-x-0 bottom-0 flex justify-center p-4">
-          <span className="flex items-center gap-2 rounded-full bg-surface px-4 py-2 text-sm font-medium shadow-lg">
-            {!ready && state !== "denied" && state !== "unavailable" && <Spinner className="size-3.5" />}
-            {state === "denied" ? "Camera access is blocked" : state === "unavailable" ? "No camera available" : hint}
+          <span className="relative flex items-center gap-2 overflow-hidden rounded-full bg-surface px-4 py-2 text-sm font-medium shadow-lg">
+            {/* fills as the pose is held */}
+            <span className="absolute inset-y-0 left-0 bg-good/20 transition-[width] duration-150" style={{ width: `${progress * 100}%` }} />
+            {!ready && state !== "denied" && state !== "unavailable" && <Spinner className="relative size-3.5" />}
+            <span className="relative">{state === "denied" ? "Camera access is blocked" : state === "unavailable" ? "No camera available" : hint}</span>
           </span>
         </div>
       </div>
-      <ol className="space-y-1.5 text-sm">
-        {POSES.map((p, i) => (
-          <li
-            key={p.key}
-            className={cx(
-              "flex items-center gap-2.5 rounded-xl px-3 py-2",
-              i === current ? "bg-ink text-white" : samples[i] ? "text-good" : "text-muted",
-            )}
-          >
-            <span className={cx("flex size-5 items-center justify-center rounded-full text-[10px]", samples[i] ? "bg-good text-white" : i === current ? "bg-white/20" : "border border-line")}>
-              {samples[i] ? "✓" : i + 1}
-            </span>
-            {p.title}
-          </li>
-        ))}
-      </ol>
+      <div className="space-y-2">
+        <ol className="space-y-1.5 text-sm">
+          {POSES.map((p, i) => (
+            <li
+              key={p.key}
+              className={cx(
+                "flex items-center gap-2.5 rounded-xl px-3 py-2",
+                i === current ? "bg-ink text-white" : samples[i] ? "text-good" : "text-muted",
+              )}
+            >
+              <span className={cx("flex size-5 shrink-0 items-center justify-center rounded-full text-[10px]", samples[i] ? "bg-good text-white" : i === current ? "bg-white/20" : "border border-line")}>
+                {samples[i] ? "✓" : i + 1}
+              </span>
+              <span className="flex-1">{p.title}</span>
+              {i === current && (
+                <button type="button" onClick={() => setSkipped([...skipped, p.key])} className="text-xs text-white/60 hover:text-white">
+                  Skip
+                </button>
+              )}
+            </li>
+          ))}
+        </ol>
+        {taken >= MIN_SAMPLES && taken < POSES.length && <p className="px-3 text-xs text-good">Enough to save. More poses improve accuracy.</p>}
+      </div>
     </div>
   );
 }
