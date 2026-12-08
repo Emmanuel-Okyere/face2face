@@ -25,7 +25,12 @@ export type FormConfig = {
   days: boolean;
   email: boolean;
   member_phone: boolean;
-  access: boolean; // ask about disability / easy access
+  access: boolean; // ask "Person with disability"
+  // Which of the standard fields must be filled in.
+  gender_required: boolean;
+  age_required: boolean;
+  email_required: boolean;
+  member_phone_required: boolean;
 };
 export const DEFAULT_FORM: FormConfig = {
   gender: true,
@@ -34,6 +39,10 @@ export const DEFAULT_FORM: FormConfig = {
   email: true,
   member_phone: true,
   access: true,
+  gender_required: true,
+  age_required: true,
+  email_required: false,
+  member_phone_required: false,
 };
 /** Same rule as the server: rooms need gender and some idea of age. */
 export function effectiveForm(
@@ -42,7 +51,7 @@ export function effectiveForm(
 ): FormConfig {
   const f = { ...DEFAULT_FORM, ...(form ?? {}) };
   if (rooms) {
-    f.gender = true;
+    f.gender = f.gender_required = f.age_required = true;
     if (f.age === "off") f.age = "range";
   }
   return f;
@@ -59,7 +68,6 @@ export type MemberDraft = {
   phone: string;
   needs_bus: boolean;
   disability: boolean;
-  access_note: string;
   answers: Record<string, unknown>;
 };
 export type RegistrationDraft = {
@@ -94,7 +102,6 @@ export const blankMember = (
   phone: "",
   needs_bus,
   disability: false,
-  access_note: "",
   answers: {},
 });
 export const blankRegistration = (): RegistrationDraft => ({
@@ -165,11 +172,17 @@ export function toPayload(
         needs_bus:
           buses && m.needs_bus && (!all.length || !!days?.includes(all[0])),
         disability: form.access && m.disability,
-        access_note: form.access && m.disability ? m.access_note.trim() || null : null,
         answers: m.answers,
       };
     }),
   };
+}
+
+/** Children don't get a phone field. Unknown age counts as an adult. */
+function childOf(m: MemberDraft, form: FormConfig, ages: { name: string; upTo: number }[], childAge: number) {
+  if (form.age === "off") return false;
+  const age = m.age !== "" && form.age !== "range" ? Number(m.age) : ages.find((g) => g.name === m.age_group)?.upTo;
+  return age !== undefined && age <= childAge;
 }
 
 /** Problems the server would reject, caught before submitting. */
@@ -177,15 +190,22 @@ export function checkRegistration(
   f: RegistrationDraft,
   all: string[],
   form: FormConfig = DEFAULT_FORM,
+  ages: { name: string; upTo: number }[] = [],
+  childAge = 12,
 ) {
+  if (form.email && form.email_required && !f.contact_email.trim())
+    return "Enter an email address";
   for (const [i, m] of f.members.entries()) {
     const who = m.full_name || `person ${i + 1}`;
-    if (form.gender && !m.gender) return `Choose male or female for ${who}`;
-    if (form.age === "exact" && m.age === "") return `Give ${who}'s age`;
-    if (form.age === "range" && !m.age_group)
+    if (form.gender && form.gender_required && !m.gender) return `Choose male or female for ${who}`;
+    const needAge = form.age !== "off" && form.age_required;
+    if (needAge && form.age === "exact" && m.age === "") return `Give ${who}'s age`;
+    if (needAge && form.age === "range" && !m.age_group)
       return `Choose an age range for ${who}`;
-    if (form.age === "both" && m.age === "" && !m.age_group)
+    if (needAge && form.age === "both" && m.age === "" && !m.age_group)
       return `Give an age or choose an age range for ${who}`;
+    if (i > 0 && form.member_phone && form.member_phone_required && !m.phone.trim() && !childOf(m, form, ages, childAge))
+      return `Enter a phone number for ${who}`;
     if (all.length && !daysOf(m, f, all).length)
       return `Choose at least one day for ${who}`;
   }
@@ -256,7 +276,7 @@ export default function RegistrationForm({
           />
         </Field>
         {form.email && (
-          <Field label="Email (optional)">
+          <Field label={form.email_required ? "Email" : "Email (optional)"}>
             <Input
               type="email"
               autoComplete="email"
@@ -411,7 +431,7 @@ export default function RegistrationForm({
                   />
                 </Field>
                 {form.gender && (
-                  <Group label="Gender">
+                  <Group label={form.gender_required ? "Gender" : "Gender (optional)"}>
                     <div className="flex rounded-xl border border-line bg-surface p-1 text-sm">
                       {(["female", "male"] as const).map((g) => (
                         <button
@@ -437,7 +457,7 @@ export default function RegistrationForm({
               {/* Age: tap a range, or type the exact age (which picks the range for you). */}
               {form.age !== "off" && (
                 <div className="mt-3 space-y-1.5">
-                  <div className="text-xs font-medium text-muted">Age</div>
+                  <div className="text-xs font-medium text-muted">{form.age_required ? "Age" : "Age (optional)"}</div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {form.age !== "exact" &&
                       event.age_groups.map((g, gi) => (
@@ -531,7 +551,7 @@ export default function RegistrationForm({
                       }
                       className="size-4 accent-[var(--ink)]"
                     />
-                    Has a disability or needs easy access
+                    Person with disability
                   </label>
                 )}
                 {i > 0 && !child && form.member_phone && (
@@ -544,16 +564,6 @@ export default function RegistrationForm({
                   </div>
                 )}
               </div>
-
-              {form.access && m.disability && (
-                <input
-                  value={m.access_note}
-                  onChange={(e) => setMember(i, { access_note: e.target.value })}
-                  maxLength={200}
-                  placeholder="What would help? e.g. wheelchair, no stairs, lower bed"
-                  className="mt-3 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-ink/40"
-                />
-              )}
 
               {event.questions.length > 0 && (
                 <div className="mt-4 border-t border-line pt-4">

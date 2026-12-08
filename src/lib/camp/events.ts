@@ -48,21 +48,47 @@ export const mealSlotSchema = z
   .refine((m) => m.from < m.to, "A meal must end after it starts");
 
 /** What an event's registration form asks for (beyond name, church and contact phone). */
-export type FormConfig = { gender: boolean; age: "both" | "range" | "exact" | "off"; days: boolean; email: boolean; member_phone: boolean; access: boolean };
-export const DEFAULT_FORM: FormConfig = { gender: true, age: "both", days: true, email: true, member_phone: true, access: true };
+export type FormConfig = {
+  gender: boolean;
+  age: "both" | "range" | "exact" | "off";
+  days: boolean;
+  email: boolean;
+  member_phone: boolean;
+  access: boolean;
+  gender_required: boolean;
+  age_required: boolean;
+  email_required: boolean;
+  member_phone_required: boolean;
+};
+export const DEFAULT_FORM: FormConfig = {
+  gender: true,
+  age: "both",
+  days: true,
+  email: true,
+  member_phone: true,
+  access: true,
+  gender_required: true,
+  age_required: true,
+  email_required: false,
+  member_phone_required: false,
+};
 export const formSchema = z.object({
   gender: z.boolean().default(true),
   age: z.enum(["both", "range", "exact", "off"]).default("both"),
   days: z.boolean().default(true),
   email: z.boolean().default(true),
   member_phone: z.boolean().default(true),
-  access: z.boolean().default(true), // "Do you have a disability or need easy access?"
+  access: z.boolean().default(true), // "Person with disability"
+  gender_required: z.boolean().default(true),
+  age_required: z.boolean().default(true),
+  email_required: z.boolean().default(false),
+  member_phone_required: z.boolean().default(false),
 });
 /** Rooms need gender (never mixed) and some idea of age (children stay with a parent). */
 export function effectiveForm(e: { form?: Partial<FormConfig> | null; rooms_enabled: boolean }): FormConfig {
   const f = { ...DEFAULT_FORM, ...(e.form ?? {}) };
   if (e.rooms_enabled) {
-    f.gender = true;
+    f.gender = f.gender_required = f.age_required = true;
     if (f.age === "off") f.age = "range";
   }
   return f;
@@ -215,8 +241,8 @@ export function normalizeHousehold(e: EventRow, h: HouseholdInput) {
     const who = m.full_name || `Person ${i + 1}`;
     let gender: "male" | "female" | null = null;
     if (form.gender) {
-      if (!m.gender) throw new HttpError(400, `${who}: choose male or female`);
-      gender = m.gender;
+      if (!m.gender && form.gender_required) throw new HttpError(400, `${who}: choose male or female`);
+      gender = m.gender ?? null;
     }
     // Age as configured: an exact age, a range (one of the event's groups), either, or not asked.
     let age: number | null = null;
@@ -226,7 +252,7 @@ export function normalizeHousehold(e: EventRow, h: HouseholdInput) {
       else if (m.age_group && form.age !== "exact") {
         if (!e.age_groups.some((g) => g.name === m.age_group)) throw new HttpError(400, `${who}: choose an age range from the list`);
         age_group = m.age_group;
-      } else throw new HttpError(400, `${who}: ${form.age === "exact" ? "give an age" : form.age === "range" ? "choose an age range" : "give an age or choose an age range"}`);
+      } else if (form.age_required) throw new HttpError(400, `${who}: ${form.age === "exact" ? "give an age" : form.age === "range" ? "choose an age range" : "give an age or choose an age range"}`);
     }
     // Days attending: null = every day. Unknown days are dropped.
     let days: string[] | null = null;
@@ -238,8 +264,12 @@ export function normalizeHousehold(e: EventRow, h: HouseholdInput) {
     const needs_bus = e.buses_enabled && ridesBus({ needs_bus: m.needs_bus, days }, e);
     const disability = form.access && m.disability;
     const access_note = disability ? m.access_note?.trim() || null : null;
-    return { ...m, gender, age, phone: ph, answers, age_group, days, needs_bus, disability, access_note, relation: m.relation ?? (i === 0 ? "self" : null) };
+    if (i > 0 && form.member_phone && form.member_phone_required && !ph) {
+      const known = age ?? e.age_groups.find((g) => g.name === age_group)?.upTo;
+      if (known === undefined || known > e.child_age) throw new HttpError(400, `${who}: enter a phone number`);
+    }    return { ...m, gender, age, phone: ph, answers, age_group, days, needs_bus, disability, access_note, relation: m.relation ?? (i === 0 ? "self" : null) };
   });
+  if (form.email && form.email_required && !h.contact_email) throw new HttpError(400, "Enter an email address");
   return { ...h, contact_name: h.contact_name || members[0].full_name, contact_phone: phone, contact_email: form.email ? h.contact_email : null, members };
 }
 

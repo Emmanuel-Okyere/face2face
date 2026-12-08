@@ -36,7 +36,7 @@ function Register() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const problem = checkRegistration(f, info!.event.days, info!.event.form);
+    const problem = checkRegistration(f, info!.event.days, info!.event.form, info!.event.age_groups, info!.event.child_age);
     if (problem) return setErr(problem);
     if (!f.contact_phone) return setErr("Enter a phone number so we can send your pass");
     setBusy(true);

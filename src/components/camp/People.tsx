@@ -283,7 +283,6 @@ function Editor({
             phone: m.phone ?? "",
             needs_bus: m.needs_bus,
             disability: m.disability,
-            access_note: m.access_note ?? "",
             answers: m.answers ?? {},
           })),
         }
@@ -295,7 +294,7 @@ function Editor({
   const [existing, setExisting] = useState<string | null>(null);
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const problem = checkRegistration(f, eventInfo.days, eventInfo.form);
+    const problem = checkRegistration(f, eventInfo.days, eventInfo.form, eventInfo.age_groups, eventInfo.child_age);
     if (problem) return setErr(problem);
     setBusy(true);
     setErr("");

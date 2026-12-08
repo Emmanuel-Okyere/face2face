@@ -100,6 +100,8 @@ export default function FormBuilder({ d, onForm, onQuestions }: { d: Draft; onFo
               on={eff.gender}
               locked={d.rooms ? "Needed for rooms" : undefined}
               onChange={(v) => set({ gender: v })}
+              required={eff.gender_required}
+              onRequired={(v) => set({ gender_required: v })}
             />
             <Standard
               icon="number"
@@ -107,6 +109,8 @@ export default function FormBuilder({ d, onForm, onQuestions }: { d: Draft; onFo
               on={eff.age !== "off"}
               locked={d.rooms ? "Needed for rooms" : undefined}
               onChange={(v) => set({ age: v ? "both" : "off" })}
+              required={eff.age_required}
+              onRequired={(v) => set({ age_required: v })}
             >
               {eff.age !== "off" && (
                 <div className="flex flex-wrap gap-1 pl-10">
@@ -137,9 +141,16 @@ export default function FormBuilder({ d, onForm, onQuestions }: { d: Draft; onFo
               note={d.buses ? "Only first-day arrivals get a bus seat" : undefined}
               onChange={(v) => set({ days: v })}
             />
-            <Standard icon="email" label="Email" on={eff.email} onChange={(v) => set({ email: v })} />
-            <Standard icon="phone" label="Phone for each adult" on={eff.member_phone} onChange={(v) => set({ member_phone: v })} />
-            <Standard icon="yesno" label="Disability / easy access" on={eff.access} onChange={(v) => set({ access: v })} />
+            <Standard icon="email" label="Email" on={eff.email} onChange={(v) => set({ email: v })} required={eff.email_required} onRequired={(v) => set({ email_required: v })} />
+            <Standard
+              icon="phone"
+              label="Phone for each adult"
+              on={eff.member_phone}
+              onChange={(v) => set({ member_phone: v })}
+              required={eff.member_phone_required}
+              onRequired={(v) => set({ member_phone_required: v })}
+            />
+            <Standard icon="yesno" label="Person with disability" on={eff.access} onChange={(v) => set({ access: v })} />
             {d.buses && <Fixed icon="yesno" label="Needs a bus seat" note="because buses are on" />}
 
             {qs.map((q, i) => {
@@ -297,6 +308,8 @@ function Standard({
   onChange,
   locked,
   note,
+  required,
+  onRequired,
   children,
 }: {
   icon: FieldType;
@@ -305,6 +318,9 @@ function Standard({
   onChange: (v: boolean) => void;
   locked?: string;
   note?: string;
+  /** Give both to let organizers choose whether it must be filled in. */
+  required?: boolean;
+  onRequired?: (v: boolean) => void;
   children?: React.ReactNode;
 }) {
   return (
@@ -318,6 +334,13 @@ function Standard({
           {label}
           {(locked || note) && <span className="block text-xs font-normal text-muted">{locked ?? note}</span>}
         </span>
+        {on && onRequired && (
+          <label className={cx("flex items-center gap-1.5 text-xs", locked ? "text-muted/60" : "text-muted")}>
+            Required
+            <Switch on={!!required} onChange={onRequired} disabled={!!locked} label={`${label} required`} />
+          </label>
+        )}
+        {on && onRequired && <span className="h-5 w-px bg-line" aria-hidden />}
         <Switch on={on} onChange={onChange} disabled={!!locked} label={label} />
       </div>
       {children}
