@@ -68,6 +68,7 @@ export type MemberDraft = {
   phone: string;
   needs_bus: boolean;
   disability: boolean;
+  access_note: string;
   answers: Record<string, unknown>;
 };
 export type RegistrationDraft = {
@@ -102,6 +103,7 @@ export const blankMember = (
   phone: "",
   needs_bus,
   disability: false,
+  access_note: "",
   answers: {},
 });
 export const blankRegistration = (): RegistrationDraft => ({
@@ -172,6 +174,7 @@ export function toPayload(
         needs_bus:
           buses && m.needs_bus && (!all.length || !!days?.includes(all[0])),
         disability: form.access && m.disability,
+        access_note: form.access && m.disability ? m.access_note.trim() || null : null,
         answers: m.answers,
       };
     }),
@@ -564,6 +567,17 @@ export default function RegistrationForm({
                   </div>
                 )}
               </div>
+
+              {form.access && m.disability && (
+                <Input
+                  value={m.access_note}
+                  onChange={(e) => setMember(i, { access_note: e.target.value })}
+                  maxLength={200}
+                  placeholder="Please specify the disability"
+                  aria-label="Please specify the disability"
+                  className="mt-3"
+                />
+              )}
 
               {event.questions.length > 0 && (
                 <div className="mt-4 border-t border-line pt-4">

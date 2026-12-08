@@ -283,6 +283,7 @@ function Editor({
             phone: m.phone ?? "",
             needs_bus: m.needs_bus,
             disability: m.disability,
+            access_note: m.access_note ?? "",
             answers: m.answers ?? {},
           })),
         }
