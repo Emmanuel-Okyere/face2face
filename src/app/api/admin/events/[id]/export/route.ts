@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { accessIssue, ageGroupIndex } from "@/lib/camp/allocate";
 import { loadEvent } from "@/lib/camp/events";
-import { COLUMNS, describeFilter, filterFromQuery, groupOf, isPriority, isSenior, matches, roleOf, summary } from "@/lib/camp/roster";
+import { describeFilter, filterFromQuery, groupOf, isDependant, isPriority, isSenior, matches, NO_AGE, relationLabel, summary } from "@/lib/camp/roster";
 import { buildXlsx } from "@/lib/xlsx";
 import { handle, requireOrg } from "@/lib/http";
 import { tenant } from "@/lib/tenant";
@@ -59,7 +59,8 @@ function excel(e: Ev, all: Row[], qs: Ev["questions"], query: URLSearchParams) {
   const f = filterFromQuery(query);
   const people = all.filter((p) => matches(p, f, e));
   const unit = e.unit_label || "Church";
-  const { rows, total } = summary(people, e);
+  const { rows, total, columns } = summary(people, e);
+  const groups = columns.filter((c) => c.kind === "group").map((c) => c.label);
   const roomOf = (p: Row) => (p.room ? `${p.building ? `${p.building} · ` : ""}${p.room}` : "");
   const check = (p: Row) => (!isPriority(p, e) ? "" : !p.room ? "Needs a ground-floor room" : (accessIssue({ ground_floor: !!p.ground_floor, bunks: !!p.bunks }, p.bed!) ?? "OK"));
   const why = (p: Row) => [p.disability ? "Disability" : null, isSenior(p, e) ? "Senior" : null].filter(Boolean).join(" + ");
@@ -68,28 +69,32 @@ function excel(e: Ev, all: Row[], qs: Ev["questions"], query: URLSearchParams) {
     name: "Summary",
     rows: [
       [`${e.name} — registrations`],
-      [describeFilter(f, unit)],
+      [describeFilter(f, e, unit)],
       [`Exported ${new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`],
       [],
-      [unit, ...COLUMNS.map((c) => c.label)],
-      ...rows.map((r) => [r.church, ...COLUMNS.map((c) => r[c.key])]),
-      ["All", ...COLUMNS.map((c) => total[c.key])],
+      [unit, ...columns.map((c) => c.label)],
+      ...rows.map((r) => [r.church, ...columns.map((c) => c.get(r.t))]),
+      ["All", ...columns.map((c) => c.get(total))],
+      [],
+      ["Age group", "Female", "Male", "Total"],
+      ...groups.map((g) => [g, total.groups[g]?.female ?? 0, total.groups[g]?.male ?? 0, total.groups[g]?.total ?? 0]),
+      ["All", total.female, total.male, total.total],
       [],
       ["Need a ground floor / lower bed", people.filter((p) => isPriority(p, e)).length],
       ["…not yet placed right", people.filter((p) => isPriority(p, e) && check(p) !== "OK").length],
     ],
-    bold: [0, 4, 5 + rows.length],
-    widths: [26, ...COLUMNS.map(() => 14)],
+    bold: [0, 4, 5 + rows.length, 7 + rows.length, 8 + rows.length + groups.length],
+    widths: [26, ...columns.map((c) => (c.kind === "flag" ? 20 : 13))],
   };
-  const header = ["Code", "Name", unit, "Gender", "Age", "Age group", "Role", "Registered by", "Phone", "Days", "Disability", "Access needs",
+  const header = ["Code", "Name", unit, "Gender", "Age", "Age group", "Dependant", "Registered by", "Relation", "Phone", "Days", "Disability", "Access needs",
     "Room", "Bed", "Room check", "Bus", "Seat", "Arrived", ...qs.map((q) => q.label)];
   const peopleSheet = {
     name: "People",
     rows: [
       header,
       ...people.map((p) => [
-        p.code, p.full_name, p.church, p.gender === "female" ? "Female" : p.gender === "male" ? "Male" : "", p.age, groupOf(p, e),
-        roleOf(p) === "main" ? "Main registrant" : "Dependant", roleOf(p) === "main" ? "" : p.contact_name, p.phone ?? p.contact_phone,
+        p.code, p.full_name, p.church, p.gender === "female" ? "Female" : p.gender === "male" ? "Male" : "", p.age, groupOf(p, e) ?? NO_AGE,
+        isDependant(p, e) ? "Yes" : "", p.relation === "self" ? "Self" : p.contact_name, relationLabel(p.relation), p.phone ?? p.contact_phone,
         p.days ? p.days.join(" ") : "All days", p.disability ? "Yes" : "", p.access_note, roomOf(p), p.bed, check(p), p.bus, p.seat,
         p.arrived_at ? "Yes" : "",
         ...qs.map((q) => { const v = (p.answers ?? {})[q.key]; return typeof v === "boolean" ? (v ? "Yes" : "No") : (v as string | number | null); }),
@@ -97,7 +102,7 @@ function excel(e: Ev, all: Row[], qs: Ev["questions"], query: URLSearchParams) {
     ],
     bold: [0],
     freeze: 1,
-    widths: [11, 26, 18, 9, 6, 13, 16, 22, 16, 14, 10, 28, 18, 6, 24, 12, 6, 8, ...qs.map(() => 18)],
+    widths: [11, 26, 18, 9, 6, 13, 10, 22, 10, 16, 14, 10, 28, 18, 6, 24, 12, 6, 8, ...qs.map(() => 18)],
   };
   const needs = people.filter((p) => isPriority(p, e));
   const accessSheet = {

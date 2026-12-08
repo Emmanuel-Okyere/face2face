@@ -16,7 +16,7 @@ export default function People({ d, reload }: TabProps) {
   const [church, setChurch] = useState("");
   const [show, setShow] = useState<"registered" | "cancelled" | "all">("registered");
   const [editing, setEditing] = useState<string | "new" | null>(null);
-  const [rf, setRf] = useState<RosterFilter>({}); // gender, role, age group, flags, day (church is `church`)
+  const [rf, setRf] = useState<RosterFilter>({}); // gender, age group, flags, day (church is `church`)
   const [view, setView] = useState<"registrations" | "people">("registrations");
   const rooms = useMemo(() => new Map(d.rooms.map((r) => [r.id, r])), [d.rooms]);
   const buses = useMemo(() => new Map(d.buses.map((b) => [b.id, b])), [d.buses]);
@@ -125,7 +125,7 @@ export default function People({ d, reload }: TabProps) {
       {(narrowed || church) && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="font-medium">{matched.length}</span>
-          <span className="text-muted">{describeFilter(filter, d.event.unit_label)}</span>
+          <span className="text-muted">{describeFilter(filter, d.event, d.event.unit_label)}</span>
           <button type="button" onClick={() => (setRf({}), setChurch(""))} className="text-xs text-muted underline-offset-2 hover:text-ink hover:underline">
             Clear
           </button>
