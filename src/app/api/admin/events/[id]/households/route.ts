@@ -66,7 +66,7 @@ export const PUT = handle<Ctx>(async (req, { params }) => {
       if (m.id) {
         const r = await sql`
           update event_registrants set full_name = ${m.full_name}, gender = ${m.gender}, age = ${m.age}, age_group = ${m.age_group}, days = ${m.days}::date[], relation = ${m.relation},
-            phone = ${m.phone}, needs_bus = ${m.needs_bus}, answers = ${sql.json(m.answers as never)},
+            phone = ${m.phone}, needs_bus = ${m.needs_bus}, disability = ${m.disability}, access_note = ${m.access_note}, answers = ${sql.json(m.answers as never)},
             -- a gender change can't keep a bed in a single-sex room
             room_id = case when gender <> ${m.gender} and not room_locked then null else room_id end,
             bed = case when gender <> ${m.gender} and not room_locked then null else bed end
@@ -74,8 +74,8 @@ export const PUT = handle<Ctx>(async (req, { params }) => {
         if (!r.length) throw new HttpError(404, "Person not found in this registration");
       } else {
         await sql`
-          insert into event_registrants (event_id, household_id, full_name, gender, age, age_group, days, relation, phone, needs_bus, answers)
-          values (${id}, ${hid}, ${m.full_name}, ${m.gender}, ${m.age}, ${m.age_group}, ${m.days}::date[], ${m.relation}, ${m.phone}, ${m.needs_bus}, ${sql.json(m.answers as never)})`;
+          insert into event_registrants (event_id, household_id, full_name, gender, age, age_group, days, relation, phone, needs_bus, disability, access_note, answers)
+          values (${id}, ${hid}, ${m.full_name}, ${m.gender}, ${m.age}, ${m.age_group}, ${m.days}::date[], ${m.relation}, ${m.phone}, ${m.needs_bus}, ${m.disability}, ${m.access_note}, ${sql.json(m.answers as never)})`;
       }
     }
   }).catch((err) => {

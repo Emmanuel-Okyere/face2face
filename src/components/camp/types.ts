@@ -11,6 +11,7 @@ export type Ev = {
   churches: string[];
   age_groups: AgeGroup[];
   child_age: number;
+  senior_age: number;
   questions: FieldDef[];
   public_token: string;
   archived: boolean;
@@ -23,7 +24,7 @@ export type Ev = {
   meals_mode: "together" | "by_church";
   meals: { key: string; name: string; from: string; to: string }[];
 };
-export type Room = { id: string; building: string; name: string; gender: "male" | "female" | "family"; beds: number; church: string | null; note: string | null };
+export type Room = { id: string; building: string; name: string; gender: "male" | "female" | "family"; beds: number; church: string | null; note: string | null; ground_floor: boolean; bunks: boolean };
 export type Bus = { id: string; name: string; seats: number; churches: string[]; pickup: string | null; departs: string | null; driver: string | null; captain_token: string };
 export type Boarding = { registrant_id: string; bus_id: string | null; trip: "out" | "back"; method: "scan" | "tap" | "skipped"; at: string };
 export type Household = { id: string; church: string; contact_name: string; contact_phone: string | null; contact_email: string | null; code: string; pass_token: string; source: string; created_at: string };
@@ -38,6 +39,8 @@ export type Person = {
   relation: string | null;
   phone: string | null;
   needs_bus: boolean;
+  disability: boolean;
+  access_note: string | null;
   answers: Record<string, unknown>;
   status: "registered" | "cancelled";
   code: string;

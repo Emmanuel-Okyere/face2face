@@ -20,6 +20,7 @@ export type EventRow = {
   churches: string[];
   age_groups: AgeGroup[];
   child_age: number;
+  senior_age: number;
   questions: FieldDef[];
   public_token: string;
   archived: boolean;
@@ -47,14 +48,15 @@ export const mealSlotSchema = z
   .refine((m) => m.from < m.to, "A meal must end after it starts");
 
 /** What an event's registration form asks for (beyond name, church and contact phone). */
-export type FormConfig = { gender: boolean; age: "both" | "range" | "exact" | "off"; days: boolean; email: boolean; member_phone: boolean };
-export const DEFAULT_FORM: FormConfig = { gender: true, age: "both", days: true, email: true, member_phone: true };
+export type FormConfig = { gender: boolean; age: "both" | "range" | "exact" | "off"; days: boolean; email: boolean; member_phone: boolean; access: boolean };
+export const DEFAULT_FORM: FormConfig = { gender: true, age: "both", days: true, email: true, member_phone: true, access: true };
 export const formSchema = z.object({
   gender: z.boolean().default(true),
   age: z.enum(["both", "range", "exact", "off"]).default("both"),
   days: z.boolean().default(true),
   email: z.boolean().default(true),
   member_phone: z.boolean().default(true),
+  access: z.boolean().default(true), // "Do you have a disability or need easy access?"
 });
 /** Rooms need gender (never mixed) and some idea of age (children stay with a parent). */
 export function effectiveForm(e: { form?: Partial<FormConfig> | null; rooms_enabled: boolean }): FormConfig {
@@ -68,7 +70,7 @@ export function effectiveForm(e: { form?: Partial<FormConfig> | null; rooms_enab
 
 // Dates come back as plain YYYY-MM-DD strings (no time-zone shifting).
 export const EVENT_COLS = `id, org_id, name, venue, to_char(starts_on, 'YYYY-MM-DD') as starts_on,
-  to_char(ends_on, 'YYYY-MM-DD') as ends_on, registration_open, churches, age_groups, child_age, questions,
+  to_char(ends_on, 'YYYY-MM-DD') as ends_on, registration_open, churches, age_groups, child_age, senior_age, questions,
   public_token, archived, unit_label, rooms_enabled, buses_enabled, form, duplicates_ignored, meals_enabled, meals_mode, meals, meal_token, created_at`;
 
 /** Every day of the event (YYYY-MM-DD), or [] when dates aren't set. Capped at 31 days. */
@@ -130,6 +132,7 @@ export const eventSchema = z.object({
     .default(DEFAULT_AGE_GROUPS)
     .transform((g) => [...g].sort((a, b) => a.upTo - b.upTo)),
   child_age: z.number().int().min(0).max(21).default(12),
+  senior_age: z.number().int().min(30).max(120).default(60),
   unit_label: clean(30).min(1).default("Church"),
   rooms_enabled: z.boolean().default(true),
   buses_enabled: z.boolean().default(true),
@@ -176,6 +179,8 @@ export const householdSchema = z.object({
         relation: z.enum(RELATIONS).nullable().optional(),
         phone: clean(40).nullable().optional(),
         needs_bus: z.boolean().default(false),
+        disability: z.boolean().default(false),
+        access_note: clean(200).nullable().optional(),
         answers: z.record(z.string(), z.unknown()).default({}),
       }),
     )
@@ -231,7 +236,9 @@ export function normalizeHousehold(e: EventRow, h: HouseholdInput) {
       days = picked.length === allDays.length ? null : picked;
     }
     const needs_bus = e.buses_enabled && ridesBus({ needs_bus: m.needs_bus, days }, e);
-    return { ...m, gender, age, phone: ph, answers, age_group, days, needs_bus, relation: m.relation ?? (i === 0 ? "self" : null) };
+    const disability = form.access && m.disability;
+    const access_note = disability ? m.access_note?.trim() || null : null;
+    return { ...m, gender, age, phone: ph, answers, age_group, days, needs_bus, disability, access_note, relation: m.relation ?? (i === 0 ? "self" : null) };
   });
   return { ...h, contact_name: h.contact_name || members[0].full_name, contact_phone: phone, contact_email: form.email ? h.contact_email : null, members };
 }
@@ -273,8 +280,8 @@ export async function insertHousehold(sql: Tx, e: EventRow, h: ReturnType<typeof
     returning id, code, pass_token`;
   for (const m of h.members) {
     await sql`
-      insert into event_registrants (event_id, household_id, full_name, gender, age, age_group, days, relation, phone, needs_bus, answers)
-      values (${e.id}, ${hh.id}, ${m.full_name}, ${m.gender}, ${m.age}, ${m.age_group}, ${m.days}::date[], ${m.relation}, ${m.phone}, ${m.needs_bus}, ${sql.json(m.answers as never)})`;
+      insert into event_registrants (event_id, household_id, full_name, gender, age, age_group, days, relation, phone, needs_bus, disability, access_note, answers)
+      values (${e.id}, ${hh.id}, ${m.full_name}, ${m.gender}, ${m.age}, ${m.age_group}, ${m.days}::date[], ${m.relation}, ${m.phone}, ${m.needs_bus}, ${m.disability}, ${m.access_note}, ${sql.json(m.answers as never)})`;
   }
   return hh as { id: string; code: string; pass_token: string };
 }

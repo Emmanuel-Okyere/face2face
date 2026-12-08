@@ -139,6 +139,7 @@ export default function FormBuilder({ d, onForm, onQuestions }: { d: Draft; onFo
             />
             <Standard icon="email" label="Email" on={eff.email} onChange={(v) => set({ email: v })} />
             <Standard icon="phone" label="Phone for each adult" on={eff.member_phone} onChange={(v) => set({ member_phone: v })} />
+            <Standard icon="yesno" label="Disability / easy access" on={eff.access} onChange={(v) => set({ access: v })} />
             {d.buses && <Fixed icon="yesno" label="Needs a bus seat" note="because buses are on" />}
 
             {qs.map((q, i) => {

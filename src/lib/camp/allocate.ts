@@ -8,6 +8,8 @@
 //   3. A room reserved for a church only takes that church.
 //   4. People from the same church stay together, then the same age group.
 //   5. Rooms fill up before new ones are opened, so buildings stay compact.
+//   6. Priority people (a disability, or older than the event's senior age) go first, into
+//      ground-floor rooms and onto lower bunks; everyone else leaves those free where they can.
 // Locked placements (and, in "fill" mode, every existing placement) never move.
 //
 // Buses: households sit together, churches ride together; a bus assigned to
@@ -27,9 +29,19 @@ export type Camper = {
   needsBus: boolean;
   seat: { id: string; seat: number } | null;
   seatLocked: boolean;
+  priority?: boolean; // disability or older: ground floor, lower bed
 };
 
-export type Room = { id: string; building: string; name: string; gender: Gender | "family"; beds: number; church: string | null };
+export type Room = { id: string; building: string; name: string; gender: Gender | "family"; beds: number; church: string | null; ground_floor?: boolean; bunks?: boolean };
+
+/** On bunk beds the odd-numbered beds are the lower bunks. */
+export const isLowerBed = (r: Pick<Room, "bunks">, bed: number) => !r.bunks || bed % 2 === 1;
+/** A priority person somewhere they shouldn't be (upstairs, or on a top bunk). */
+export function accessIssue(r: Pick<Room, "ground_floor" | "bunks">, bed: number) {
+  if (!r.ground_floor) return "Not on the ground floor";
+  if (!isLowerBed(r, bed)) return "On a top bunk";
+  return null;
+}
 export type Bus = { id: string; name: string; seats: number; churches: string[] };
 
 export type Mode = "fill" | "all";
@@ -46,6 +58,7 @@ const isChild = (c: Camper, childAge: number) => c.age !== null && c.age <= chil
 // ── Rooms ────────────────────────────────────────────────────────────────────
 
 type Unit = { members: Camper[]; gender: Gender | "family"; church: string; group: number; household: string; prefer?: string };
+const needsAccess = (u: Unit) => u.members.some((m) => m.priority);
 
 export function allocateRooms(
   campers: Camper[],
@@ -114,8 +127,10 @@ export function allocateRooms(
   }
 
   // Biggest constraints first: families, then by church / age group so neighbours land together.
+  // Priority people go first so ground floors and lower bunks are still free for them.
   units.sort(
     (a, b) =>
+      Number(needsAccess(b)) - Number(needsAccess(a)) ||
       Number(b.gender === "family") - Number(a.gender === "family") ||
       b.members.length - a.members.length ||
       a.church.localeCompare(b.church) ||
@@ -136,6 +151,11 @@ export function allocateRooms(
     const others = occupied - same;
     let s = 0;
     if (r.church === u.church) s += 100;
+    if (needsAccess(u)) {
+      if (r.ground_floor) s += 400; // stronger than anything else
+      const lowerFree = Array.from({ length: r.beds }, (_, i) => i + 1).filter((b) => isLowerBed(r, b) && !taken.get(r.id)!.has(b)).length;
+      if (lowerFree < u.members.filter((m) => m.priority).length) s -= 150; // not enough lower bunks here
+    } else if (r.ground_floor) s -= 40; // leave ground floors for those who need them
     s += same * 10 - others * 15; // keep churches together, mix only when needed
     s += (groupsIn.get(r.id)!.get(u.group) ?? 0) * 4; // same age group
     if (occupied > 0) s += 5; // fill open rooms before starting new ones
@@ -153,11 +173,15 @@ export function allocateRooms(
     }
     if (!best) return false;
     const t = taken.get(best.id)!;
-    let bed = 1;
-    for (const m of u.members) {
-      while (t.has(bed)) bed++;
-      occupy(m, best.id, bed);
-      placed.set(m.id, { id: best.id, bed });
+    const room = best;
+    const beds = Array.from({ length: room.beds }, (_, i) => i + 1);
+    // Priority people take lower bunks first; others take top bunks first, keeping lowers free.
+    const order = [...u.members].sort((a, b) => Number(!!b.priority) - Number(!!a.priority));
+    for (const m of order) {
+      const open = beds.filter((b) => !t.has(b));
+      const bed = (m.priority ? open.find((b) => isLowerBed(room, b)) : open.find((b) => !isLowerBed(room, b))) ?? open[0];
+      occupy(m, room.id, bed);
+      placed.set(m.id, { id: room.id, bed });
     }
     return true;
   };

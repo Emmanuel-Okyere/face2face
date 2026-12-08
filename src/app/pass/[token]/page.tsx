@@ -73,6 +73,7 @@ function PassView() {
             {dateRange(p.event.starts_on, p.event.ends_on) && <span>{dateRange(p.event.starts_on, p.event.ends_on)}</span>}
             {p.event.venue && <span>{p.event.venue}</span>}
           </div>
+          <ChurchBadge name={p.registration.church} />
         </div>
         {soon && <div className="shrink-0 pt-1 text-sm font-medium text-[#2e7d4f]">{soon}</div>}
       </header>
@@ -83,7 +84,8 @@ function PassView() {
           <div className="font-mono text-xl font-semibold tracking-wider">{p.registration.code}</div>
         </div>
         <div className="text-right text-sm">
-          <div>{p.registration.church}</div>
+          <div className="text-xs text-muted">Registered by</div>
+          <div className="font-medium">{p.registration.contact}</div>
           <div className="text-xs text-muted">
             {p.people.length} {p.people.length === 1 ? "person" : "people"}
             {roomed < p.people.length && " · rooms coming soon"}
@@ -205,5 +207,16 @@ export default function Page() {
     <Suspense>
       <PassView />
     </Suspense>
+  );
+}
+
+function ChurchBadge({ name }: { name: string }) {
+  return (
+    <div className="mt-2 inline-flex max-w-full items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-sm font-medium">
+      <svg viewBox="0 0 24 24" className="size-4 shrink-0 text-[#2e7d4f]" aria-hidden>
+        <path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <span className="truncate">{name}</span>
+    </div>
   );
 }

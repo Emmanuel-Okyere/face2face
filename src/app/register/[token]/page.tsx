@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import RegistrationForm, { blankRegistration, checkRegistration, toPayload, type EventInfo, type RegistrationDraft } from "@/components/camp/RegistrationForm";
 import { api, Button, Card, Logo, OrgLogo, Spinner } from "@/components/ui";
-import { countdown, dateRange } from "@/lib/camp/format";
+import { churchFromCode, countdown, dateRange } from "@/lib/camp/format";
 
 type Info = {
   org: { name: string; logoUrl: string | null };
@@ -14,6 +14,7 @@ type Info = {
 
 function Register() {
   const { token } = useParams<{ token: string }>();
+  const churchParam = useSearchParams().get("c");
   const [info, setInfo] = useState<Info | null>(null);
   const [bad, setBad] = useState("");
   const [f, setF] = useState<RegistrationDraft>(blankRegistration);
@@ -23,8 +24,15 @@ function Register() {
   const [done, setDone] = useState<{ code: string; pass: string } | null>(null);
 
   useEffect(() => {
-    api<Info>(`/api/events/${token}`).then(setInfo).catch((e) => setBad(e.message));
-  }, [token]);
+    api<Info>(`/api/events/${token}`)
+      .then((i) => {
+        setInfo(i);
+        const c = churchFromCode(token, i.event.churches, churchParam);
+        if (c) setF((d) => ({ ...d, church: c }));
+      })
+      .catch((e) => setBad(e.message));
+  }, [token, churchParam]);
+  const fixedChurch = info ? churchFromCode(token, info.event.churches, churchParam) : null;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,6 +86,17 @@ function Register() {
             {event.venue && <span>{event.venue}</span>}
             {soon && <span className="font-medium text-good">{soon}</span>}
           </div>
+          {fixedChurch && (
+            <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-line bg-surface px-3.5 py-2.5">
+              <svg viewBox="0 0 24 24" className="size-5 shrink-0 text-good" aria-hidden>
+                <path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <div className="min-w-0 text-sm leading-tight">
+                <div className="text-xs text-muted">Registering with</div>
+                <div className="truncate font-semibold">{fixedChurch}</div>
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -95,6 +114,7 @@ function Register() {
           <div className="mx-auto w-fit rounded-2xl bg-surface-2 px-5 py-3">
             <div className="text-xs text-muted">Registration code</div>
             <div className="font-mono text-2xl font-semibold tracking-wider">{done.code}</div>
+            <div className="mt-1 text-sm font-medium">{f.church}</div>
           </div>
           <Link href={done.pass} className="inline-flex rounded-full bg-ink px-6 py-3 font-medium text-white hover:bg-ink/85">
             Open my pass
@@ -108,7 +128,7 @@ function Register() {
       ) : (
         <form onSubmit={submit} className="space-y-6">
           <Card className="p-5 sm:p-6">
-            <RegistrationForm event={event} value={f} onChange={setF} />
+            <RegistrationForm event={event} value={f} onChange={setF} fixedChurch={fixedChurch} />
           </Card>
           {/* Hidden from people; bots fill it in. */}
           <input tabIndex={-1} autoComplete="off" aria-hidden className="hidden" value={hp} onChange={(e) => setHp(e.target.value)} name="website" />

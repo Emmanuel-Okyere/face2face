@@ -10,6 +10,8 @@ const fields = {
   gender: z.enum(["male", "female", "family"]),
   church: z.string().trim().max(120).nullable().optional().transform((v) => v || null),
   note: z.string().trim().max(200).nullable().optional().transform((v) => v || null),
+  ground_floor: z.boolean().default(false),
+  bunks: z.boolean().default(false),
 };
 
 /** "1-12" → 1…12, "A, B, C" → A B C, "Room 1-3" → Room 1…Room 3. */
@@ -40,8 +42,8 @@ export const POST = handle<Ctx>(async (req, { params }) => {
     let n = 0;
     for (const name of names) {
       const x = await sql`
-        insert into event_rooms (event_id, building, name, gender, beds, church, note)
-        values (${id}, ${r.building}, ${name.slice(0, 60)}, ${r.gender}, ${r.beds}, ${r.church}, ${r.note})
+        insert into event_rooms (event_id, building, name, gender, beds, church, note, ground_floor, bunks)
+        values (${id}, ${r.building}, ${name.slice(0, 60)}, ${r.gender}, ${r.beds}, ${r.church}, ${r.note}, ${r.ground_floor}, ${r.bunks})
         on conflict (event_id, building, name) do nothing returning id`;
       n += x.length;
     }
@@ -58,7 +60,7 @@ export const PUT = handle<Ctx>(async (req, { params }) => {
   const r = await body(req, z.object({ ...fields, name: z.string().trim().min(1).max(60) }));
   const moved = await tenant(org.id, async (sql) => {
     const x = await sql`
-      update event_rooms set building = ${r.building}, name = ${r.name}, gender = ${r.gender}, beds = ${r.beds}, church = ${r.church}, note = ${r.note}
+      update event_rooms set building = ${r.building}, name = ${r.name}, gender = ${r.gender}, beds = ${r.beds}, church = ${r.church}, note = ${r.note}, ground_floor = ${r.ground_floor}, bunks = ${r.bunks}
       where id = ${rid} and event_id = ${id} returning id`;
     if (!x.length) throw new HttpError(404, "Room not found");
     const out = await sql`

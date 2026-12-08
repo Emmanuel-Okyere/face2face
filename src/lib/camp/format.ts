@@ -63,3 +63,21 @@ export function plural(w: string) {
   if (/[^aeiou]y$/i.test(w)) return `${w.slice(0, -1)}ies`;
   return `${w}s`;
 }
+
+/**
+ * Short code for a church's own registration link, e.g. "k3x9qa". Mixed with
+ * the event's token so it means nothing on its own and differs per event.
+ * (FNV-1a: this hides the name, it isn't a secret.)
+ */
+export function churchCode(token: string, church: string) {
+  let h = 0x811c9dc5;
+  for (const ch of `${token}:${church.trim().toLowerCase()}`) {
+    h ^= ch.codePointAt(0)!;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36).padStart(6, "0").slice(-6);
+}
+
+/** The church a registration link was made for, if it still exists on the event. */
+export const churchFromCode = (token: string, churches: string[], code: string | null) =>
+  (code && churches.find((c) => churchCode(token, c) === code.toLowerCase())) || null;

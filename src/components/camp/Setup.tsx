@@ -22,6 +22,7 @@ export default function Setup({ d, reload }: TabProps) {
     churches: e.churches,
     age_groups: e.age_groups,
     child_age: e.child_age,
+    senior_age: e.senior_age,
     unit_label: e.unit_label,
     questions: e.questions,
     rooms_enabled: e.rooms_enabled,
@@ -187,6 +188,11 @@ export default function Setup({ d, reload }: TabProps) {
           Children aged
           <Input type="number" min={0} max={21} value={f.child_age} onChange={(ev) => setF({ child_age: Number(ev.target.value) })} className="w-20" />
           and under stay in a room with a parent.
+        </label>
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          People aged
+          <Input type="number" min={30} max={120} value={f.senior_age} onChange={(ev) => setF({ senior_age: Number(ev.target.value) })} className="w-20" />
+          and over, and anyone with a disability, get ground-floor rooms and lower beds first.
         </label>
       </Card>
 

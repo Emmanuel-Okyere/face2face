@@ -2,7 +2,9 @@
 
 import { useMemo, useState } from "react";
 import { api, Button, Card, cx, Empty, Field, Group, Input, Pill } from "@/components/ui";
+import { accessIssue, isLowerBed } from "@/lib/camp/allocate";
 import { roomLabel } from "@/lib/camp/format";
+import { isPriority, isSenior } from "@/lib/camp/roster";
 import { ageGroupName } from "./RegistrationForm";
 import type { Person, Room, TabProps } from "./types";
 import { ask, toast, toastError } from "@/components/feedback";
@@ -26,6 +28,14 @@ export default function Rooms({ d, reload }: TabProps) {
   const buildings = [...new Set(d.rooms.map((r) => r.building))];
   const beds = d.rooms.reduce((n, r) => n + r.beds, 0);
   const free = (r: Room) => r.beds - (inRoom.get(r.id)?.length ?? 0);
+  const roomById = new Map(d.rooms.map((r) => [r.id, r]));
+  // People who need a ground floor / lower bed but don't have one (yet).
+  const misplaced = live
+    .filter((p) => isPriority(p, d.event))
+    .map((p) => ({ p, issue: p.room_id && p.bed ? accessIssue(roomById.get(p.room_id)!, p.bed) : "No bed yet" }))
+    .filter((x) => x.issue);
+  const groundBeds = d.rooms.filter((r) => r.ground_floor).reduce((n, r) => n + r.beds, 0);
+  const priorityCount = live.filter((p) => isPriority(p, d.event)).length;
 
   const run = async (mode: "fill" | "all") => {
     if (mode === "all" && !(await ask({ title: "Re-plan every bed?", body: "People you moved by hand (locked 🔒) stay put; everyone else may move to a different bed.", confirm: "Re-plan" }))) return;
@@ -64,6 +74,13 @@ export default function Rooms({ d, reload }: TabProps) {
             {d.rooms.length} rooms · {beds} beds{beds < live.length ? ` · ${live.length - beds} short` : ""}. Families with children ({d.event.child_age} and under) stay
             together; men and women apart; churches together.
           </div>
+          {priorityCount > 0 && (
+            <div className={cx("mt-1 text-xs", misplaced.length ? "text-[#9a5f0c]" : "text-[#2e7d4f]")}>
+              {priorityCount} need a ground floor and lower bed (disability or {d.event.senior_age}+)
+              {misplaced.length ? ` · ${misplaced.length} not placed right yet` : " · all placed right"}
+              {groundBeds < priorityCount && ` · only ${groundBeds} ground-floor beds`}
+            </div>
+          )}
         </div>
         <Button onClick={() => run("fill")} loading={busy === "fill"} disabled={!d.rooms.length || !!busy}>
           Assign beds
@@ -122,6 +139,8 @@ export default function Rooms({ d, reload }: TabProps) {
                       <span className="font-medium">{r.name}</span>
                       <Pill>{GENDER[r.gender].label}</Pill>
                       {r.church && <Pill>{r.church}</Pill>}
+                      {r.ground_floor && <Pill tone="good">Ground floor</Pill>}
+                      {r.bunks && <Pill>Bunks</Pill>}
                       <button onClick={() => setEditRoom(r.id)} className="ml-auto text-xs text-muted hover:text-ink">
                         Edit
                       </button>
@@ -136,9 +155,18 @@ export default function Rooms({ d, reload }: TabProps) {
                       <ul className="space-y-1 text-sm">
                         {occ.map((p) => (
                           <li key={p.id} className="group flex items-center gap-2">
-                            <span className="w-5 text-right text-xs tabular-nums text-muted">{p.bed}</span>
+                            <span className="w-5 text-right text-xs tabular-nums text-muted" title={r.bunks ? (isLowerBed(r, p.bed!) ? "Lower bunk" : "Top bunk") : undefined}>
+                              {p.bed}
+                              {r.bunks ? (isLowerBed(r, p.bed!) ? "↓" : "↑") : ""}
+                            </span>
                             <span className="min-w-0 flex-1 truncate">
                               {p.full_name}
+                              {isPriority(p, d.event) && (
+                                <span className={cx("ml-1.5 text-xs", accessIssue(r, p.bed!) ? "text-[#9a5f0c]" : "text-[#2e7d4f]")} title={accessIssue(r, p.bed!) ?? "Ground floor, lower bed"}>
+                                  {p.disability ? "Disability" : isSenior(p, d.event) ? "Senior" : ""}
+                                  {accessIssue(r, p.bed!) ? ` · ${accessIssue(r, p.bed!)}` : ""}
+                                </span>
+                              )}
                               <span className="ml-1.5 text-xs text-muted">
                                 {churchOf.get(p.household_id)}
                                 {` · ${p.age ?? p.age_group ?? "?"}`}
@@ -202,7 +230,8 @@ function MoveSelect({ d, person, free, onMove, placeholder = "Move" }: { d: TabP
   );
 }
 
-function RoomFields({ d, f, setF }: { d: TabProps["d"]; f: { building: string; beds: string; gender: Room["gender"]; church: string }; setF: (p: Partial<typeof f>) => void }) {
+type RoomForm = { building: string; beds: string; gender: Room["gender"]; church: string; ground_floor: boolean; bunks: boolean };
+function RoomFields({ d, f, setF }: { d: TabProps["d"]; f: RoomForm; setF: (p: Partial<RoomForm>) => void }) {
   return (
     <>
       <Field label="Building">
@@ -228,12 +257,22 @@ function RoomFields({ d, f, setF }: { d: TabProps["d"]; f: { building: string; b
           ))}
         </select>
       </Field>
+      <div className="flex flex-col justify-end gap-1.5 text-sm">
+        <label className="flex cursor-pointer items-center gap-2">
+          <input type="checkbox" checked={f.ground_floor} onChange={(e) => setF({ ground_floor: e.target.checked })} className="size-4 accent-[var(--ink)]" />
+          Ground floor, no stairs
+        </label>
+        <label className="flex cursor-pointer items-center gap-2">
+          <input type="checkbox" checked={f.bunks} onChange={(e) => setF({ bunks: e.target.checked })} className="size-4 accent-[var(--ink)]" />
+          Bunk beds
+        </label>
+      </div>
     </>
   );
 }
 
 function AddRooms({ d, onDone, onCancel }: { d: TabProps["d"]; onDone: () => Promise<void>; onCancel?: () => void }) {
-  const [f, setFState] = useState({ building: "", names: "1-10", beds: "6", gender: "female" as Room["gender"], church: "" });
+  const [f, setFState] = useState({ building: "", names: "1-10", beds: "6", gender: "female" as Room["gender"], church: "", ground_floor: false, bunks: false });
   const setF = (p: Partial<typeof f>) => setFState({ ...f, ...p });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -251,13 +290,13 @@ function AddRooms({ d, onDone, onCancel }: { d: TabProps["d"]; onDone: () => Pro
   };
   return (
     <Card className="ring-2 ring-ink/10">
-      <form onSubmit={save} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <form onSubmit={save} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <RoomFields d={d} f={f} setF={setF} />
         <Field label="Rooms" hint="1-10, or A, B, C">
           <Input required value={f.names} onChange={(e) => setF({ names: e.target.value })} />
         </Field>
-        {err && <p className="text-sm text-danger lg:col-span-5">{err}</p>}
-        <div className="flex justify-end gap-2 sm:col-span-2 lg:col-span-5">
+        {err && <p className="text-sm text-danger lg:col-span-6">{err}</p>}
+        <div className="flex justify-end gap-2 sm:col-span-2 lg:col-span-6">
           {onCancel && (
             <Button type="button" variant="ghost" onClick={onCancel}>
               Cancel
@@ -273,7 +312,7 @@ function AddRooms({ d, onDone, onCancel }: { d: TabProps["d"]; onDone: () => Pro
 }
 
 function EditRoom({ d, room, onDone, onCancel }: { d: TabProps["d"]; room: Room; onDone: () => Promise<void>; onCancel: () => void }) {
-  const [f, setFState] = useState({ name: room.name, building: room.building, beds: String(room.beds), gender: room.gender, church: room.church ?? "" });
+  const [f, setFState] = useState({ name: room.name, building: room.building, beds: String(room.beds), gender: room.gender, church: room.church ?? "", ground_floor: room.ground_floor, bunks: room.bunks });
   const setF = (p: Partial<typeof f>) => setFState({ ...f, ...p });
   const [busy, setBusy] = useState(false);
   const save = async (e: React.FormEvent) => {

@@ -2,9 +2,11 @@
 
 import { useMemo, useState } from "react";
 import { PhoneDisplay } from "@/components/PhoneInput";
-import { api, Button, Card, cx, Empty, Input, MoreMenu, Pill } from "@/components/ui";
+import { api, Button, Card, cx, Empty, Input, MoreMenu } from "@/components/ui";
 import { pairKey, possibleDuplicates } from "@/lib/camp/duplicates";
 import { daysLabel, eventDays, plural, roomLabel } from "@/lib/camp/format";
+import { describeFilter, filterToQuery, matches, type RosterFilter } from "@/lib/camp/roster";
+import { PeopleTable, RosterPanel, type RP } from "./Roster";
 import RegistrationForm, { ageGroupName, blankRegistration, checkRegistration, effectiveForm, toPayload, type RegistrationDraft } from "./RegistrationForm";
 import type { Household, Person, TabProps } from "./types";
 import { ask, toast, toastError } from "@/components/feedback";
@@ -14,6 +16,8 @@ export default function People({ d, reload }: TabProps) {
   const [church, setChurch] = useState("");
   const [show, setShow] = useState<"registered" | "cancelled" | "all">("registered");
   const [editing, setEditing] = useState<string | "new" | null>(null);
+  const [rf, setRf] = useState<RosterFilter>({}); // gender, role, age group, flags, day (church is `church`)
+  const [view, setView] = useState<"registrations" | "people">("registrations");
   const rooms = useMemo(() => new Map(d.rooms.map((r) => [r.id, r])), [d.rooms]);
   const buses = useMemo(() => new Map(d.buses.map((b) => [b.id, b])), [d.buses]);
   const churches = useMemo(() => [...new Set([...d.event.churches, ...d.households.map((h) => h.church)])].sort(), [d]);
@@ -41,25 +45,23 @@ export default function People({ d, reload }: TabProps) {
     return m;
   }, [d.people]);
 
+  const churchOfH = useMemo(() => new Map(d.households.map((h) => [h.id, h.church])), [d.households]);
+  const withChurch: RP[] = useMemo(() => d.people.map((p) => ({ ...p, church: churchOfH.get(p.household_id) ?? "" })), [d.people, churchOfH]);
+  const narrowed = Object.values(rf).some((v) => (Array.isArray(v) ? v.length : v));
+  const filter: RosterFilter = { ...rf, church: church || undefined };
+  const inPanel = withChurch.filter((p) => matches(p, { ...rf }, d.event)); // every church, for the summary
+  const matched = inPanel.filter((p) => !church || p.church === church);
+  const matchedIds = new Set(matched.map((p) => p.id));
+
   const needle = q.trim().toLowerCase();
   const list = d.households
     .filter((h) => !church || h.church === church)
-    .map((h) => ({ h, members: (byHousehold.get(h.id) ?? []).filter((p) => show === "all" || p.status === show) }))
+    .map((h) => ({ h, members: (byHousehold.get(h.id) ?? []).filter((p) => (narrowed ? matchedIds.has(p.id) : show === "all" || p.status === show)) }))
     .filter(({ h, members }) => members.length && (!needle || h.code.toLowerCase().includes(needle) || h.contact_name.toLowerCase().includes(needle) || (h.contact_phone ?? "").includes(needle.replace(/^0/, "")) || members.some((m) => m.full_name.toLowerCase().includes(needle) || m.code.toLowerCase().includes(needle))))
     .reverse(); // newest first
 
   // Headline breakdown: by church, gender and age group.
   const live = d.people.filter((p) => p.status === "registered");
-  const churchOf = new Map(d.households.map((h) => [h.id, h.church]));
-  const count = (f: (p: Person) => string | null) => {
-    const m = new Map<string, number>();
-    for (const p of live) {
-      const k = f(p);
-      if (k) m.set(k, (m.get(k) ?? 0) + 1);
-    }
-    return [...m.entries()].sort((a, b) => b[1] - a[1]);
-  };
-
   /** Jump to a registration (e.g. the one that already has a phone number) and open it for editing. */
   const openRegistration = (hid: string) => {
     setQ("");
@@ -80,14 +82,7 @@ export default function People({ d, reload }: TabProps) {
 
   return (
     <div className="space-y-4">
-      {live.length > 0 && (
-        <Card className="flex flex-wrap gap-x-6 gap-y-3 text-xs">
-          <Breakdown title={plural(d.event.unit_label)} rows={count((p) => churchOf.get(p.household_id) ?? null)} onPick={setChurch} active={church} />
-          {form.gender && <Breakdown title="Gender" rows={count((p) => (p.gender === "female" ? "Female" : p.gender === "male" ? "Male" : null))} />}
-          <Breakdown title="Age groups" rows={count((p) => p.age_group ?? ageGroupName(p.age, d.event.age_groups) ?? "Age not given")} />
-          {allDays.length > 1 && <Breakdown title="Per day" rows={allDays.map((day) => [daysLabel([day], allDays) + " " + Number(day.slice(8)), live.filter((p) => !p.days || p.days.includes(day)).length] as [string, number])} />}
-        </Card>
-      )}
+      {live.length > 0 && <RosterPanel ev={d.event} people={inPanel} filter={rf} setFilter={setRf} church={church} setChurch={setChurch} days={allDays} />}
 
       <div className="flex flex-wrap items-center gap-2">
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, phone or code" className="w-64" />
@@ -97,19 +92,54 @@ export default function People({ d, reload }: TabProps) {
             <option key={c}>{c}</option>
           ))}
         </select>
-        <select value={show} onChange={(e) => setShow(e.target.value as typeof show)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+        <div className="inline-flex rounded-xl border border-line bg-surface p-0.5 text-sm">
+          {(
+            [
+              ["registrations", "Registrations"],
+              ["people", `People · ${matched.length}`],
+            ] as const
+          ).map(([v, l]) => (
+            <button key={v} type="button" onClick={() => setView(v)} className={cx("rounded-lg px-3 py-1", view === v ? "bg-ink text-white" : "text-muted hover:text-ink")}>
+              {l}
+            </button>
+          ))}
+        </div>
+        {!narrowed && view === "registrations" && <select value={show} onChange={(e) => setShow(e.target.value as typeof show)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
           <option value="registered">Registered</option>
           <option value="cancelled">Cancelled</option>
           <option value="all">Everyone</option>
-        </select>
+        </select>}
         <div className="ml-auto flex gap-2">
-          <a href={`/api/admin/events/${d.event.id}/export`} className="rounded-full border border-line bg-surface px-4 py-2 text-sm hover:bg-surface-2">
-            Export CSV
+          <a
+            href={`/api/admin/events/${d.event.id}/export?format=xlsx&${filterToQuery(filter)}`}
+            title={`Excel: summary by ${(d.event.unit_label || "church").toLowerCase()} and the people in this view`}
+            className="rounded-full border border-line bg-surface px-4 py-2 text-sm hover:bg-surface-2"
+          >
+            Export Excel
           </a>
+          <MoreMenu items={[{ label: "Everything as CSV", onClick: () => window.open(`/api/admin/events/${d.event.id}/export`, "_self") }]} />
           {editing !== "new" && <Button onClick={() => setEditing("new")}>+ Register</Button>}
         </div>
       </div>
 
+      {(narrowed || church) && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-medium">{matched.length}</span>
+          <span className="text-muted">{describeFilter(filter, d.event.unit_label)}</span>
+          <button type="button" onClick={() => (setRf({}), setChurch(""))} className="text-xs text-muted underline-offset-2 hover:text-ink hover:underline">
+            Clear
+          </button>
+        </div>
+      )}
+
+      {view === "people" && editing === null ? (
+        matched.length ? (
+          <PeopleTable ev={d.event} people={matched} households={d.households} rooms={rooms} buses={buses} />
+        ) : (
+          <Empty title="No one matches" />
+        )
+      ) : (
+      <>
       <Duplicates d={d} reload={reload} onOpen={openRegistration} />
 
       {editing === "new" && <Editor d={d} eventInfo={eventInfo} onDone={async () => (setEditing(null), await reload())} onCancel={() => setEditing(null)} onOpen={openRegistration} />}
@@ -211,27 +241,8 @@ export default function People({ d, reload }: TabProps) {
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-function Breakdown({ title, rows, onPick, active }: { title: string; rows: [string, number][]; onPick?: (k: string) => void; active?: string }) {
-  return (
-    <div className="min-w-40">
-      <div className="mb-1.5 text-muted">{title}</div>
-      <div className="flex flex-wrap gap-1.5">
-        {rows.slice(0, 12).map(([k, n]) =>
-          onPick ? (
-            <button key={k} onClick={() => onPick(active === k ? "" : k)} className={cx("rounded-full px-2.5 py-0.5", active === k ? "bg-ink text-white" : "bg-surface-2 hover:bg-line")}>
-              {k} <b className="tabular-nums">{n}</b>
-            </button>
-          ) : (
-            <Pill key={k}>
-              {k} <b className="tabular-nums">{n}</b>
-            </Pill>
-          ),
-        )}
-      </div>
+      </>
+      )}
     </div>
   );
 }
@@ -271,6 +282,8 @@ function Editor({
             relation: m.relation ?? "relative",
             phone: m.phone ?? "",
             needs_bus: m.needs_bus,
+            disability: m.disability,
+            access_note: m.access_note ?? "",
             answers: m.answers ?? {},
           })),
         }

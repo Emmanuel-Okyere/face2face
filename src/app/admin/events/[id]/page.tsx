@@ -4,11 +4,11 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import QRCode from "qrcode";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/AdminShell";
 import type { EventData } from "@/components/camp/types";
 import { api, Button, cx, Spinner } from "@/components/ui";
-import { countdown, dateRange } from "@/lib/camp/format";
+import { churchCode, countdown, dateRange } from "@/lib/camp/format";
 
 const tabs = {
   people: dynamic(() => import("@/components/camp/People")),
@@ -64,7 +64,7 @@ function EventPage() {
           </span>
         }
         subtitle={[dateRange(d.event.starts_on, d.event.ends_on), d.event.venue, soon].filter(Boolean).join(" · ")}
-        actions={<ShareLink url={`${d.origin}/register/${d.event.public_token}`} open={d.event.registration_open} />}
+        actions={<ShareLink url={`${d.origin}/register/${d.event.public_token}`} open={d.event.registration_open} token={d.event.public_token} churches={d.event.churches} unit={d.event.unit_label || "Church"} />}
       />
 
       <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
@@ -111,35 +111,96 @@ function Tile({ n, of, label, sub }: { n: number; of?: number; label: string; su
   );
 }
 
-/** The public registration link: copy it, open it, or download a QR for posters and bulletins. */
-function ShareLink({ url, open }: { url: string; open: boolean }) {
-  const [copied, setCopied] = useState(false);
-  const qr = async () => {
-    const png = await QRCode.toDataURL(url, { width: 1024, margin: 2 });
-    const a = document.createElement("a");
-    a.href = png;
-    a.download = "registration-qr.png";
-    a.click();
+const downloadQr = async (url: string, name: string) => {
+  const png = await QRCode.toDataURL(url, { width: 1024, margin: 2 });
+  const a = document.createElement("a");
+  a.href = png;
+  a.download = `${name}-qr.png`;
+  a.click();
+};
+
+function useCopy() {
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = async (key: string, text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopied(key);
+    setTimeout(() => setCopied((c) => (c === key ? null : c)), 1500);
   };
+  return { copied, copy };
+}
+
+/** The public registration link: copy it, open it, or download a QR for posters and bulletins. */
+function ShareLink({ url, token, open, churches, unit }: { url: string; token: string; open: boolean; churches: string[]; unit: string }) {
+  const { copied, copy } = useCopy();
   return (
     <div className="flex flex-wrap items-center gap-2">
       {!open && <span className="text-xs text-muted">Registration closed</span>}
-      <Button
-        variant="ghost"
-        onClick={async () => {
-          await navigator.clipboard.writeText(url);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        }}
-      >
-        {copied ? "Copied ✓" : "Copy registration link"}
+      <Button variant="ghost" onClick={() => copy("main", url)}>
+        {copied === "main" ? "Copied ✓" : "Copy registration link"}
       </Button>
-      <Button variant="ghost" onClick={qr}>
+      <Button variant="ghost" onClick={() => downloadQr(url, "registration")}>
         QR code
       </Button>
+      {churches.length > 1 && <ChurchLinks url={url} token={token} churches={churches} unit={unit} />}
       <a href={url} target="_blank" rel="noreferrer" className="rounded-full px-3 py-2 text-sm text-muted hover:text-ink">
         Open ↗
       </a>
+    </div>
+  );
+}
+
+/**
+ * One link per church. People who use it skip the church question, so each
+ * church's leaders can share their own link (or print its QR) with their members.
+ */
+function ChurchLinks({ url, token, churches, unit }: { url: string; token: string; churches: string[]; unit: string }) {
+  const [show, setShow] = useState(false);
+  const { copied, copy } = useCopy();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!show) return;
+    const close = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && setShow(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setShow(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [show]);
+  const linkFor = (c: string) => `${url}?c=${churchCode(token, c)}`;
+  const all = churches.map((c) => `${c}: ${linkFor(c)}`).join("\n");
+  return (
+    <div className="relative" ref={ref}>
+      <Button variant="ghost" onClick={() => setShow((s) => !s)} aria-expanded={show}>
+        {unit} links
+      </Button>
+      {show && (
+        <div className="card-shadow absolute right-0 z-30 mt-1 w-[min(26rem,calc(100vw-2rem))] rounded-2xl border border-line bg-surface p-3 text-sm">
+          <div className="mb-2 flex items-center justify-between gap-3 px-1">
+            <p className="text-xs text-muted">Each link fills in the {unit.toLowerCase()} for them.</p>
+            <button type="button" onClick={() => copy("all", all)} className="shrink-0 text-xs font-medium text-ink hover:underline">
+              {copied === "all" ? "Copied ✓" : "Copy all"}
+            </button>
+          </div>
+          <ul className="max-h-80 divide-y divide-line overflow-y-auto">
+            {churches.map((c) => (
+              <li key={c} className="flex items-center gap-2 px-1 py-2">
+                <span className="min-w-0 flex-1 truncate font-medium">{c}</span>
+                <button type="button" onClick={() => copy(c, linkFor(c))} className="rounded-full px-2.5 py-1 text-xs hover:bg-surface-2">
+                  {copied === c ? "Copied ✓" : "Copy"}
+                </button>
+                <button type="button" onClick={() => downloadQr(linkFor(c), c.replace(/[^a-z0-9]+/gi, "-").toLowerCase())} className="rounded-full px-2.5 py-1 text-xs hover:bg-surface-2">
+                  QR
+                </button>
+                <a href={linkFor(c)} target="_blank" rel="noreferrer" className="rounded-full px-2.5 py-1 text-xs text-muted hover:bg-surface-2 hover:text-ink" aria-label={`Open ${c} link`}>
+                  ↗
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

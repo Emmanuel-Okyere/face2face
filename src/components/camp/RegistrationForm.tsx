@@ -25,6 +25,7 @@ export type FormConfig = {
   days: boolean;
   email: boolean;
   member_phone: boolean;
+  access: boolean; // ask about disability / easy access
 };
 export const DEFAULT_FORM: FormConfig = {
   gender: true,
@@ -32,6 +33,7 @@ export const DEFAULT_FORM: FormConfig = {
   days: true,
   email: true,
   member_phone: true,
+  access: true,
 };
 /** Same rule as the server: rooms need gender and some idea of age. */
 export function effectiveForm(
@@ -56,6 +58,8 @@ export type MemberDraft = {
   relation: string;
   phone: string;
   needs_bus: boolean;
+  disability: boolean;
+  access_note: string;
   answers: Record<string, unknown>;
 };
 export type RegistrationDraft = {
@@ -89,6 +93,8 @@ export const blankMember = (
   relation,
   phone: "",
   needs_bus,
+  disability: false,
+  access_note: "",
   answers: {},
 });
 export const blankRegistration = (): RegistrationDraft => ({
@@ -158,6 +164,8 @@ export function toPayload(
         // The bus is for the first day only.
         needs_bus:
           buses && m.needs_bus && (!all.length || !!days?.includes(all[0])),
+        disability: form.access && m.disability,
+        access_note: form.access && m.disability ? m.access_note.trim() || null : null,
         answers: m.answers,
       };
     }),
@@ -192,10 +200,13 @@ export default function RegistrationForm({
   event,
   value,
   onChange,
+  fixedChurch,
 }: {
   event: EventInfo;
   value: RegistrationDraft;
   onChange: (v: RegistrationDraft) => void;
+  /** Set when the person came through their church's own link: no need to ask. */
+  fixedChurch?: string | null;
 }) {
   const form = event.form;
   const all = event.days;
@@ -224,7 +235,7 @@ export default function RegistrationForm({
   return (
     <div className="space-y-6">
       <section className="grid gap-3 sm:grid-cols-2">
-        <Field label={unit}>
+        {!fixedChurch && <Field label={unit}>
           <select
             required
             value={value.church}
@@ -236,7 +247,7 @@ export default function RegistrationForm({
               <option key={c}>{c}</option>
             ))}
           </select>
-        </Field>
+        </Field>}
         <Field label="Phone (for SMS)">
           <PhoneInput
             value={value.contact_phone}
@@ -510,6 +521,19 @@ export default function RegistrationForm({
                     {busOk ? "Needs a bus seat" : "Bus: first day only"}
                   </label>
                 )}
+                {form.access && (
+                  <label className="flex cursor-pointer items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={m.disability}
+                      onChange={(e) =>
+                        setMember(i, { disability: e.target.checked })
+                      }
+                      className="size-4 accent-[var(--ink)]"
+                    />
+                    Has a disability or needs easy access
+                  </label>
+                )}
                 {i > 0 && !child && form.member_phone && (
                   <div className="min-w-48 flex-1">
                     <PhoneInput
@@ -520,6 +544,16 @@ export default function RegistrationForm({
                   </div>
                 )}
               </div>
+
+              {form.access && m.disability && (
+                <input
+                  value={m.access_note}
+                  onChange={(e) => setMember(i, { access_note: e.target.value })}
+                  maxLength={200}
+                  placeholder="What would help? e.g. wheelchair, no stairs, lower bed"
+                  className="mt-3 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-ink/40"
+                />
+              )}
 
               {event.questions.length > 0 && (
                 <div className="mt-4 border-t border-line pt-4">
